@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 
 import openai
 import fal_models
+import wildlife_short as wildlife
 import nature_channel
 from media_binaries import ffmpeg as _ffmpeg_bin, probe_duration as _probe_duration, \
     probe_dimensions as _probe_dimensions, probe_media as _probe_media
@@ -10058,16 +10059,19 @@ def _i2v_size(vw: int, vh: int) -> str:
 
 
 def _select_i2v_indices(scenes: list, question: str, video_format: str,
-                        budget_clips: int) -> frozenset:
+                        budget_clips: int, *, nature_short=False) -> frozenset:
     """Deterministic, seeded pick of ~I2V_FRACTION of scenes to animate. ALWAYS includes scene 0
     (the opener), favours the hook/twist/loop/metaphor beats, then fills evenly. Capped at
     min(MAX_I2V_CLIPS, budget_clips). Same (question, format, n) → same picks (resume-stable)."""
     import random
     n = len(scenes)
-    if n == 0 or budget_clips <= 0:
+    if n == 0 or (budget_clips <= 0 and not nature_short):
         return frozenset()
     frac = I2V_FRACTION_SOCIAL if video_format == "social" else I2V_FRACTION
     target = min(budget_clips, MAX_I2V_CLIPS, max(1, round(n * frac)))
+
+    if nature_short and video_format == "social":
+        return wildlife.select(scenes, target, min(budget_clips, MAX_I2V_CLIPS))
 
     # FRONT-LOAD motion into the OPENING (viewers — feed OR long-form — decide in the first seconds),
     # keep one clip for the FINALE (payoff/loop — for sims that's the climax), and space the rest across
@@ -10223,12 +10227,12 @@ def _hero_i2v_indices(usable, sel) -> set:
 
 def _animate_one(provider: str, image_path: str, prompt: str, out_mp4: str,
                  vw: int, vh: int, seconds: int, fal_model: str | None = None,
-                 idempotency_key: str | None = None, stage_note=None):
+                 idempotency_key: str | None = None, stage_note=None, end_frame=None):
     """Generate ONE i2v clip with a SPECIFIC provider. Returns (ok, quota_hit, err_str).
     fal_model overrides _FAL_MODEL for THIS clip (used by the hero-beat hybrid); fal branch only."""
     size = _i2v_size(vw, vh)
     sw, sh = (int(x) for x in size.split("x"))
-    if "narration-aligned evidence change" in (prompt or ""):
+    if (prompt or "").startswith("Wildlife action.") or "narration-aligned evidence change" in (prompt or ""):
         motion = (prompt or "").strip()[:900]
     else:
         motion = ("Subtle, restrained motion: locked-off camera, very slow gentle drift and slight "
@@ -10274,15 +10278,25 @@ def _animate_one(provider: str, image_path: str, prompt: str, out_mp4: str,
             hdr = {"Authorization": f"Key {key}"}
             if idempotency_key:
                 hdr["Idempotency-Key"] = idempotency_key
-            uri = "data:image/jpeg;base64," + base64.b64encode(open(ref, "rb").read()).decode()
+            with open(ref, "rb") as source:
+                uri = "data:image/jpeg;base64," + base64.b64encode(source.read()).decode()
             _model = fal_models.resolve(fal_model or _FAL_MODEL)   # hero beats pass a pricier model
             # The body is built in the endpoint's own field names (Kling / Seedance / Wan families)
             # and the duration is snapped to what that endpoint accepts. Audio is always off: the
             # pipeline muxes its own narration and Seedance/Kling bill extra for generated audio.
+            end_uri = None
+            if end_frame:
+                import io
+                if not fal_models.supports_end_frame(_model):
+                    return False, False, "Model does not support ending frames"
+                buf = io.BytesIO()
+                with Image.open(end_frame) as target:
+                    ImageOps.fit(target.convert("RGB"), (sw, sh), Image.LANCZOS).save(buf, "JPEG", quality=92)
+                end_uri = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
             body = fal_models.build_i2v_body(
                 _model, prompt=motion, image_url=uri, seconds=seconds,
                 resolution=_FAL_I2V_RESOLUTION, aspect_ratio=("9:16" if sh > sw else "16:9"),
-                audio=False)
+                audio=False, end_image_url=end_uri)
             sub = _rq.post(f"https://queue.fal.run/{_model}", headers=hdr, timeout=60, json=body)
             low = sub.text.lower()
             if sub.status_code == 429 or "exhaust" in low or "balance" in low or "quota" in low:
@@ -10376,7 +10390,7 @@ def _animate_one(provider: str, image_path: str, prompt: str, out_mp4: str,
 def animate_scene(image_path: str, prompt: str, out_mp4: str, vw: int, vh: int,
                   cost_sink: list | None = None, seconds: int = I2V_SECONDS,
                   err_sink: list | None = None, exhausted: set | None = None,
-                  fal_model: str | None = None, rate: float | None = None) -> str | None:
+                  fal_model: str | None = None, rate: float | None = None, end_frame=None) -> str | None:
     """Generate a subtle image-to-video clip, trying the provider chain (_I2V_CHAIN, e.g.
     veo→sora) in order. When a provider hits quota it's added to `exhausted` so the rest of the
     run skips straight to the next provider. Returns the clip path, or None if EVERY provider
@@ -10386,7 +10400,10 @@ def animate_scene(image_path: str, prompt: str, out_mp4: str, vw: int, vh: int,
         runtime = _durable_current()
     except Exception:
         runtime = None
+    extra = {"end_frame": end_frame} if end_frame else {}
     for provider in _I2V_CHAIN:
+        if end_frame and provider != "fal":
+            continue
         if exhausted is not None and provider in exhausted:
             continue
         if runtime:
@@ -10396,12 +10413,14 @@ def animate_scene(image_path: str, prompt: str, out_mp4: str, vw: int, vh: int,
                 "prompt": prompt, "seconds": seconds, "size": [vw, vh],
                 "source_sha256": sha256_file(image_path),
             }
+            if end_frame:
+                request["end_sha256"] = sha256_file(end_frame)
             stage_key = "motion:" + canonical_hash({"output": rel, "request": request})[:32]
 
             def _motion_call(idempotency_key: str):
                 ok, quota, err = _animate_one(
                     provider, image_path, prompt, out_mp4, vw, vh, seconds,
-                    fal_model=fal_model, idempotency_key=idempotency_key,
+                    fal_model=fal_model, idempotency_key=idempotency_key, **extra,
                     stage_note=lambda patch: runtime.store.note_stage(
                         runtime.job_id, stage_key, patch))
                 if not ok:
@@ -10425,7 +10444,7 @@ def animate_scene(image_path: str, prompt: str, out_mp4: str, vw: int, vh: int,
                 ok, quota, err = False, message.startswith("quota:"), message
         else:
             ok, quota, err = _animate_one(provider, image_path, prompt, out_mp4, vw, vh, seconds,
-                                          fal_model=fal_model)
+                                          fal_model=fal_model, **extra)
         if ok:
             if cost_sink is not None:
                 cost_sink.append(round(seconds * (rate if rate is not None else _RATE_I2V_SEC), 4))
@@ -10502,6 +10521,7 @@ def _make_scene_segment(
     bubble_side: str = "right",
     motion_video: str | None = None,
     duration_override: float | None = None,
+    wildlife_shot: dict | None = None,
 ) -> None:
     """Varied eased Ken Burns / pan + text → scene video (no audio), at vw×vh.
 
@@ -10526,6 +10546,12 @@ def _make_scene_segment(
         # longer windows may slow it, but that camera timing never earns an evidence event.
         retime = max(1.0, dur / source_dur)
         inputs = ["-i", motion_video]
+        if wildlife_shot and "window" in wildlife_shot:
+            begin, stop = wildlife_shot["window"]
+            if not 0 <= begin < stop <= source_dur + .04:
+                raise ValueError("Invalid source window")
+            inputs = ["-ss", str(begin), "-t", str(stop-begin), "-i", motion_video]
+            retime = dur / (stop-begin)
         bg_chain = (
             f"setpts={retime:.6f}*PTS,"
             f"scale={vw}:{vh}:force_original_aspect_ratio=increase:flags=lanczos,"
@@ -10551,6 +10577,15 @@ def _make_scene_segment(
             "setsar=1"
         )
 
+    if wildlife_shot and wildlife_shot.get("crop"):
+        zoom, x, y = wildlife_shot["crop"]
+        if not (1 <= zoom <= 3 and 0 <= x <= 1 and 0 <= y <= 1):
+            raise ValueError("Invalid wildlife crop")
+        bg_chain += (f",scale={int(vw*zoom/2)*2}:{int(vh*zoom/2)*2},"
+                     f"crop={vw}:{vh}:(iw-ow)*{x}:(ih-oh)*{y},setsar=1")
+    if wildlife_shot is not None:
+        bg_chain += ",tpad=stop_mode=clone:stop_duration=0.22"
+
     # ── Unified overlay builder ──────────────────────────────────────────────
     # Optional headline card (top, fade+slide) and/or timed phrase overlays
     # (karaoke captions or Bolt bubble, bottom). "headline_karaoke" stacks both.
@@ -10559,6 +10594,14 @@ def _make_scene_segment(
 
     parts = [f"[0:v]{bg_chain}[v0]"]
     prev, nidx = "v0", 1
+
+    if wildlife_shot and wildlife_shot.get("label"):
+        badge = output_path + ".badge.png"
+        wildlife.badge(wildlife_shot["label"], vw, vh, _pil_font, badge)
+        cx, cy = _crop_overlay(badge)
+        inputs += ["-i", badge]
+        parts.append(f"[{prev}][{nidx}:v]overlay={cx}:{cy}[badge]")
+        prev, nidx = "badge", nidx + 1
 
     if want_headline:
         # In combined mode pin the headline to the TOP so it can't collide with the
@@ -10578,7 +10621,9 @@ def _make_scene_segment(
     if want_phrases:
         for word, start, end in word_times:
             cap_png = f"{output_path}.cap{nidx:03d}.png"
-            if captions == "bubble":
+            if wildlife_shot is not None and captions == "karaoke":
+                wildlife.caption(word, vw, vh, wildlife.caption_y(wildlife_shot), _pil_font, cap_png)
+            elif captions == "bubble":
                 _make_bubble_png(word, vw, vh, bubble_side, cap_png, style_mode=style_mode)
             else:
                 _make_caption_png(word, vw, vh, cap_png, style_mode=style_mode)
@@ -10739,6 +10784,7 @@ def _assemble(
     tmp_dir: str,
     bg_music_path: str | None = None,
     audio_cues: list[dict] | None = None,
+    nature_short: bool = False,
 ) -> None:
     n = len(scene_videos)
     durations = [_audio_dur(a) for a in scene_audios]   # narration-only durations
@@ -10749,7 +10795,19 @@ def _assemble(
         concat_video = scene_videos[0]
     else:
         concat_video = os.path.join(tmp_dir, "_concat_video.mp4")
-        _xfade_concat(scene_videos, durations, concat_video, tmp_dir)
+        if nature_short:
+            # All segments share the encoder, size and time base. Avoid re-encoding.
+            listing = os.path.join(tmp_dir, "cuts.txt")
+            with open(listing, "w") as stream:
+                for i, path in enumerate(scene_videos):
+                    name = f"shot{i}.mp4"
+                    import shutil
+                    shutil.copyfile(path, os.path.join(tmp_dir, name))
+                    stream.write(f"file {name}\n")
+            _run_ffmpeg([_ffmpeg_bin(), "-y", "-f", "concat", "-i", listing,
+                         "-c:v", "copy", concat_video])
+        else:
+            _xfade_concat(scene_videos, durations, concat_video, tmp_dir)
 
     # 2. Concat narration audio
     audio_list = os.path.join(tmp_dir, "_audio_list.txt")
@@ -10812,7 +10870,8 @@ def _assemble(
         # 295.99 s) where V10 had held -0.3. The AAC encode then adds ~0.3 dB. alimiter runs at
         # loudnorm's 192 kHz output, so its ceiling is effectively a true-peak ceiling: -1.5 dBTP
         # (0.841 linear) lands the decoded master near -1.2 dBTP, under the audit's -0.5 line.
-        "-af", "loudnorm=I=-12:TP=-1:LRA=11,alimiter=limit=0.841:attack=5:release=50:level=false",
+        "-af", ("loudnorm=I=-16:TP=-2.5:LRA=8,aresample=48000" if nature_short else
+                "loudnorm=I=-12:TP=-1:LRA=11,alimiter=limit=0.841:attack=5:release=50:level=false"),
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
         "-shortest",
         output_path,
@@ -15150,6 +15209,8 @@ def run_explainer_pipeline(
                  # estimate (and the pre-spend cap guard) reflect reality instead of undercounting.
         _frac = I2V_FRACTION_SOCIAL
         _clips = min(MAX_I2V_CLIPS, max(1, round(len(scenes) * _frac)))
+        if nature_channel.is_nature(_TOPIC_CHANNEL.get()):
+            _clips = len(wildlife.select(scenes, _clips, MAX_I2V_CLIPS))
         _i2v_seconds = I2V_SECONDS if video_format == "social" else I2V_SECONDS_LONGFORM
         est = round(est + _clips * _i2v_seconds * _RATE_I2V_SEC, 2)
         if video_format == "social" and _FAL_HYBRID and "fal" in _I2V_CHAIN:   # ~2 hero beats at v3 (2×)
@@ -16278,12 +16339,21 @@ def run_explainer_pipeline(
         # verified where it is created, and reuse is verified after assembly; nothing between those
         # two points writes to approved_opening/, so this one re-hashes files that cannot have
         # changed. Dropped — the pair that brackets the render is what protects the approval.
+    nature_short = video_format == "social" and nature_channel.is_nature(_TOPIC_CHANNEL.get())
     if i2v_on and video_format == "social":
         i2v_seconds = I2V_SECONDS if video_format == "social" else I2V_SECONDS_LONGFORM
         spent = (sum(img_costs) + sum(tts_costs) + sum(aux_costs)
                  + float(script.get("_script_cost_usd", 0.0) or 0.0))
         budget_clips = int(max(0, max_cost_usd - spent) // (i2v_seconds * _RATE_I2V_SEC))
-        sel = _select_i2v_indices([r["scene"] for r in usable], question, video_format, budget_clips)
+        if nature_short:
+            # Reserve the higher rate for up to two hybrid hero requests.
+            while budget_clips > 0 and _FAL_HYBRID and "fal" in _I2V_CHAIN:
+                extra = min(2, budget_clips) * max(0, _RATE_I2V_HERO_SEC - _RATE_I2V_SEC)
+                if spent + i2v_seconds * (budget_clips * _RATE_I2V_SEC + extra) <= max_cost_usd:
+                    break
+                budget_clips -= 1
+        sel = _select_i2v_indices([r["scene"] for r in usable], question, video_format,
+                                  budget_clips, nature_short=nature_short)
         i2v_requested = len(sel)
         if sel:
             log(f"stage:Animating up to {len(sel)} scenes ({'/'.join(_I2V_CHAIN)})...")
@@ -16296,22 +16366,39 @@ def run_explainer_pipeline(
             # swipe/stay decision; the cheaper _FAL_MODEL on the rest.
             _hero = (_hero_i2v_indices(usable, sel)
                      if (video_format == "social" and _FAL_HYBRID and "fal" in _I2V_CHAIN) else set())
+            if nature_short:
+                for k in sorted(sel):
+                    end = wildlife.end_frame(usable, usable[k]["scene"])
+                    model = _FAL_MODEL_HERO if k in _hero else _FAL_MODEL
+                    if end and ("fal" not in _I2V_CHAIN or not fal_models.supports_end_frame(model)):
+                        raise ValueError(f"Scene {k+1} needs a fal model supporting an end frame")
             if _hero:
                 log(f"i2v hybrid: {fal_models.label(_FAL_MODEL_HERO)} on hero beats "
                     f"{sorted(k + 1 for k in _hero)}, {fal_models.label(_FAL_MODEL)} on the rest")
 
             def _anim(k):
                 r = usable[k]
-                clip = os.path.join(i2v_dir, f"scene_{k:02d}.mp4")
+                scene = r["scene"]
+                prompt = scene.get("image_prompt", "")
+                end = None
+                suffix = ""
+                if nature_short:
+                    end = wildlife.end_frame(usable, scene)
+                    if wildlife.required(scene):
+                        prompt = wildlife.direction(scene)
+                    key = (prompt, vw, vh, i2v_seconds, _FAL_I2V_RESOLUTION, sha256_file(r["img"]), sha256_file(end) if end else None,
+                           _FAL_MODEL_HERO if k in _hero else _FAL_MODEL)
+                    suffix = "_" + hashlib.sha256(repr(key).encode()).hexdigest()[:16]
+                clip = os.path.join(i2v_dir, f"scene_{k:02d}{suffix}.mp4")
                 if os.path.exists(clip) and os.path.getsize(clip) > 0:   # resume: never re-pay
                     return k, clip, True
                 _is_hero = k in _hero
-                res = animate_scene(r["img"], r["scene"].get("image_prompt", ""), clip,
+                res = animate_scene(r["img"], prompt, clip,
                                     vw, vh, cost_sink=i2v_costs, err_sink=i2v_errs,
                                     exhausted=i2v_exhausted,
                                     seconds=i2v_seconds,
                                     fal_model=_FAL_MODEL_HERO if _is_hero else None,
-                                    rate=_RATE_I2V_HERO_SEC if _is_hero else None)
+                                    rate=_RATE_I2V_HERO_SEC if _is_hero else None, **({"end_frame": end} if end else {}))
                 return k, res, False
 
             # SERIAL: video APIs cap concurrent active generations — running 2 at once made the
@@ -16344,6 +16431,9 @@ def run_explainer_pipeline(
             elif n_ok < i2v_requested and quota_hit:
                 log(f"⚠ i2v: only {n_ok}/{i2v_requested} animated — provider quota ran out partway; "
                     "raise quota or rely on the fallback provider.")
+
+    if nature_short and i2v_on:
+        wildlife.check_motion([r["scene"] for r in usable], i2v_clips, _clip_is_real)
 
     # 3. Render per-scene segments
     log("stage:Rendering scenes...")
@@ -16413,7 +16503,8 @@ def run_explainer_pipeline(
                 scene.get("text_overlay", ""),
                 scene.get("text_sub", ""),
                 motion=motion,
-                tail=FADE_DUR,
+                tail=0 if nature_short else FADE_DUR,
+                wildlife_shot=wildlife.shot_options(scene) if nature_short else None,
                 text_meta=scene.get("text"),
                 style_mode=style_mode,
                 vw=vw, vh=vh, captions=cap_mode, word_times=word_times,
@@ -16429,6 +16520,8 @@ def run_explainer_pipeline(
                 rendered_shot_plan.append(_shot_plan)
         except Exception as exc:
             import traceback as _tb, sys as _sys
+            if nature_short:
+                raise
             print(f"[scene {k+1} render] {_tb.format_exc()}", file=_sys.stderr, flush=True)
             log(f"⚠ Scene {k+1} render failed ({type(exc).__name__}: {str(exc)[:80]}) — skipping")
 
@@ -16488,7 +16581,7 @@ def run_explainer_pipeline(
     log("stage:Assembling final video...")
     output_path = os.path.join(output_dir, "explainer.mp4")
     _assemble(scene_videos, scene_audios, output_path, output_dir, bg_music_path,
-              audio_cues=full_audio_cues)
+              audio_cues=full_audio_cues, nature_short=nature_short)
 
     if video_format != "social" and opening_freeze:
         opening_freeze["final_reuse_validation"] = validate_frozen_opening(opening_freeze)
