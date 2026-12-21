@@ -10553,7 +10553,7 @@ def _make_scene_segment(
             inputs = ["-ss", str(begin), "-t", str(stop-begin), "-i", motion_video]
             retime = dur / (stop-begin)
         bg_chain = (
-            f"setpts={retime:.6f}*PTS,"
+            (f"setpts={retime:.6f}*(PTS-STARTPTS)," if wildlife_shot is not None else f"setpts={retime:.6f}*PTS,") +
             f"scale={vw}:{vh}:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop={vw}:{vh},fps={fps},setsar=1"
         )
