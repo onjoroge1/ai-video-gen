@@ -96,7 +96,10 @@ class ReviewTests(unittest.TestCase):
     def test_scheduled_dry_run(self):
         with tempfile.TemporaryDirectory() as base:
             video, review = Path(base)/"video.mp4", Path(base)/"review.json"
-            video.write_bytes(b"offline fixture")
+            from media_binaries import ffmpeg
+            subprocess.run([ffmpeg(), "-v", "error", "-f", "lavfi", "-i",
+                            "testsrc2=s=270x480:r=24:d=2.5", "-vf", "scale=1080:1920",
+                            "-c:v", "libx264", "-preset", "ultrafast", str(video)], check=True)
             cmd = [sys.executable, str(Path(__file__).parent/"scripts/youtube_upload.py"),
                    "--video", str(video), "--channel", "nature", "--title", "test", "--dry-run",
                    "--publish-at", "2030-01-01T01:00:00Z"]

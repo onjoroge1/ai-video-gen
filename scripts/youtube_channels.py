@@ -35,7 +35,7 @@ def check_bound(channel: str, bound_id: str, bound_title: str = "") -> str | Non
         if (not re.fullmatch(r"UC[\w-]{22}", expected, flags=re.ASCII)
                 or expected in {CHANNELS[k]["id"] for k in ("world", "history")}
                 or bound_id != expected or bound_title != want["title"]):
-            return "Wild Field Guide identity mismatch. Verify YOUTUBE_CHANNEL_ID_WFG and WFG token."
+            return "Channel is not Wild Field Guide. Verify YOUTUBE_CHANNEL_ID_WFG and WFG token."
         return None
     if bound_id != want["id"]:
         return (f"token is bound to {bound_title!r} ({bound_id}), not {want['title']} ({want['id']}); "

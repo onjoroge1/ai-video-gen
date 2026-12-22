@@ -45,3 +45,23 @@ The uploader records timeline, hash, review digest and checkpoints in the existi
 Run `python wildlife_review.py learn observation.json` once per checkpoint. Omit unavailable numbers. The command joins events to reviewed shots, reports differences from up to ten earlier entries at the same age and cohort, and appends to jobs/yt/wfg_lessons.jsonl. Templates include the last four observations for the next editor. Import in chronological order. The command does not poll YouTube, estimate missing values or claim a cause. Studio-only uploads need a matching nature ledger row with video_id, sha256 and the reviewed timeline before import.
 
 Run `python -m unittest test_wildlife_review` for offline release and learning tests.
+
+## Automatic frame inspection and read-only collection
+
+Run `python wildlife_inspection.py master.mp4`. The same inspection runs in the nature check and upload paths, including dry runs. Every frame is decoded and downsampled. The scanner flags non-1080×1920 output, near-black frames, visual freezes, rapid cuts and sustained low rates of changed frames. It expects a constant frame rate. Times are estimates from frame count and container duration. Low cadence can reflect a stationary subject, while optical interpolation, caption changes or camera movement can conceal retiming. Inspect flagged footage and repair before release. No automatic pass for anatomy, sound, cause and effect or continuity. The editor still owns those checks.
+
+Use the existing nature OAuth setup on a persistent machine with the repository checked out, dependencies installed, and WFG credentials and channel ID configured. The collector requests only YouTube read-only and analytics read-only scopes. Use a private, durable jobs/yt folder. Never commit tokens, upload records or analytics. Run one worker per ledger.
+
+    python wildlife_analytics.py --ledger jobs/yt/upload_ledger.json
+    python wildlife_analytics.py --ledger jobs/yt/upload_ledger.json --watch
+
+The first command runs once. The second polls hourly while the process runs. Only nature ledger rows with verified channel_id, video_id, sha256, inspection.duration in seconds and a reviewed timeline are eligible. Older Studio uploads need a verified record before automatic collection. Private, scheduled, foreign and unlisted videos are excluded. A checkpoint becomes due at 24, 48, 72 or 168 hours after publication. Reports cover completed Pacific calendar days through the last midnight before that checkpoint. They are not exact elapsed-hour totals. Missing daily data and empty retention are retried. Each snapshot in wfg_analytics records the date bounds. Once a curve arrives, the checkpoint is closed. Studio changes made later are not silently backfilled.
+
+Comparisons use earlier videos from the same duration band, publication hour and checkpoint. The API path leaves stayed-to-watch unset. Do not infer it from views and engaged views. Small samples and retention changes are review leads only. The template shows recent results, scene-level events and suggested tests. Change one variable and compare equivalent periods. No score or approval is set by audience metrics.
+
+For historical Studio data, save observed seconds and absolute percentages as JSON and run
+`python wildlife_analytics.py --studio-sample snapshot.json`. Example format with illustrative data follows.
+
+    {"video_id":"abcdefghijk","duration":23,"window":"Studio lifetime through YYYY-MM-DD","views":500,"stayed_pct":65,"avg_pct":105,"points":[[3,120],[19,98],[21,88]]}
+
+Only the latest such sample per video is retained in wfg_studio_samples. It appears separately in the next template. Use the same --ledger across commands. Test with `python -m unittest discover -s tests -p test_wfg_learning.py`. Tests simulate API responses without network access.

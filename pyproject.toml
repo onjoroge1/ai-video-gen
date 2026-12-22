@@ -73,6 +73,8 @@ py-modules = [
     "nature_channel",
     "wildlife_short",
     "wildlife_review",
+    "wildlife_inspection",
+    "wildlife_analytics",
     "nature_retention_storyboard",
     "nature_render_quality",
     "nature_short_presentation",

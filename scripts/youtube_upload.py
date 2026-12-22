@@ -200,7 +200,7 @@ def main() -> int:
         try:
             with open(args.review, encoding="utf-8") as handle:
                 review = json.load(handle)
-            review_record = wildlife_review.release(review, sha)
+            review_record = wildlife_review.check_master(review, sha, args.video)
         except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
             sys.exit(f"HOLD: {exc}")
         print(f"Wild Field Guide: {review_record['grade']} ({review_record['score']}/100)")

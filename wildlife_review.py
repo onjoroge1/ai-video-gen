@@ -84,6 +84,13 @@ def release(r, sha):
                                                   for s in r["scenes"]])
 
 
+def check_master(r, sha, path):
+    from wildlife_inspection import verify
+    result = release(r, sha)
+    result["inspection"] = verify(path, r)
+    return result
+
+
 def learn(upload, observation, history):
     """Compare Studio observations at equal ages. No imputation or causal attribution."""
     o = observation
@@ -143,9 +150,21 @@ def main():
         sha = digest.hexdigest()
         if args.action == "check":
             require(args.review, "Specify --review")
-            result = release(json.loads(args.review.read_text()), sha)
+            result = check_master(json.loads(args.review.read_text()), sha, args.file)
         else:
             result = template(sha)
+            from wildlife_analytics import read_snapshots
+            samples = sorted(args.ledger.with_name("wfg_studio_samples").glob("*.json"),
+                             key=lambda f: f.stat().st_mtime)
+            if samples:
+                result["studio_samples"] = [json.loads(f.read_text()) for f in samples[-4:]]
+            automatic = read_snapshots(args.ledger)
+            if automatic:
+                result["youtube_lessons"] = [
+                    {key: row[key] for key in ("video_id", "hours", "start_date", "end_date",
+                                              "engaged_views", "avg_pct", "hypothesis", "next_test",
+                                              "events", "metric", "comparison")}
+                    for row in automatic[-4:]]
             if journal.exists():
                 recent = [json.loads(line) for line in journal.read_text().splitlines() if line.strip()]
                 result["recent_lessons"] = [

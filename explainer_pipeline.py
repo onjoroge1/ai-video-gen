@@ -10863,8 +10863,8 @@ def _assemble(
         # 295.99 s) where V10 had held -0.3. The AAC encode then adds ~0.3 dB. alimiter runs at
         # loudnorm's 192 kHz output, so its ceiling is effectively a true-peak ceiling: -1.5 dBTP
         # (0.841 linear) lands the decoded master near -1.2 dBTP, under the audit's -0.5 line.
-        "-af", ("loudnorm=I=-16:TP=-2.5:LRA=8,aresample=48000" if nature_short else
-                "loudnorm=I=-12:TP=-1:LRA=11,alimiter=limit=0.841:attack=5:release=50:level=false"),
+        *(["-af", "loudnorm=I=-16:TP=-2.5:LRA=8,aresample=48000"] if nature_short else
+          ["-af", "loudnorm=I=-12:TP=-1:LRA=11,alimiter=limit=0.841:attack=5:release=50:level=false"]),
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
         "-shortest",
         output_path,
