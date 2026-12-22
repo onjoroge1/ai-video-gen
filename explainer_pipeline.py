@@ -10538,22 +10538,16 @@ def _make_scene_segment(
     # identical. If a real image-to-video clip (Veo) is supplied use it as the moving
     # background; otherwise ffmpeg Ken-Burns on the still.
     if motion_video and os.path.exists(motion_video):
-        # Retime one continuous generated clip to the semantic shot window. A small narration
-        # remainder is absorbed by gently slowing the clip instead of looping it and creating
-        # a visible reset or appending a 0.3-second still flash.
         source_dur = max(0.05, _audio_dur(motion_video))
-        # Never accelerate generated motion to fake pace. Short evidence windows trim the real clip;
-        # longer windows may slow it, but that camera timing never earns an evidence event.
-        retime = max(1.0, dur / source_dur)
         inputs = ["-i", motion_video]
-        if wildlife_shot and "window" in wildlife_shot:
-            begin, stop = wildlife_shot["window"]
-            if not 0 <= begin < stop <= source_dur + .04:
-                raise ValueError("Invalid source window")
-            inputs = ["-ss", str(begin), "-t", str(stop-begin), "-i", motion_video]
-            retime = dur / (stop-begin)
+        if wildlife_shot is not None:
+            begin = wildlife.realtime_start(wildlife_shot, source_dur, dur)
+            inputs = ["-ss", str(begin), "-i", motion_video]
+            timing = "setpts=PTS-STARTPTS,"
+        else:
+            timing = f"setpts={max(1.0, dur/source_dur):.6f}*PTS,"
         bg_chain = (
-            (f"setpts={retime:.6f}*(PTS-STARTPTS)," if wildlife_shot is not None else f"setpts={retime:.6f}*PTS,") +
+            timing +
             f"scale={vw}:{vh}:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop={vw}:{vh},fps={fps},setsar=1"
         )
@@ -10583,8 +10577,7 @@ def _make_scene_segment(
             raise ValueError("Invalid wildlife crop")
         bg_chain += (f",scale={int(vw*zoom/2)*2}:{int(vh*zoom/2)*2},"
                      f"crop={vw}:{vh}:(iw-ow)*{x}:(ih-oh)*{y},setsar=1")
-    if wildlife_shot is not None:
-        bg_chain += ",tpad=stop_mode=clone:stop_duration=0.22"
+
 
     # ── Unified overlay builder ──────────────────────────────────────────────
     # Optional headline card (top, fade+slide) and/or timed phrase overlays
@@ -16340,6 +16333,8 @@ def run_explainer_pipeline(
         # two points writes to approved_opening/, so this one re-hashes files that cannot have
         # changed. Dropped — the pair that brackets the render is what protects the approval.
     nature_short = video_format == "social" and nature_channel.is_nature(_TOPIC_CHANNEL.get())
+    if nature_short:
+        wildlife.check_transitions([r["scene"] for r in usable])
     if i2v_on and video_format == "social":
         i2v_seconds = I2V_SECONDS if video_format == "social" else I2V_SECONDS_LONGFORM
         spent = (sum(img_costs) + sum(tts_costs) + sum(aux_costs)
@@ -16384,8 +16379,7 @@ def run_explainer_pipeline(
                 suffix = ""
                 if nature_short:
                     end = wildlife.end_frame(usable, scene)
-                    if wildlife.required(scene):
-                        prompt = wildlife.direction(scene)
+                    prompt = wildlife.direction(scene)
                     key = (prompt, vw, vh, i2v_seconds, _FAL_I2V_RESOLUTION, sha256_file(r["img"]), sha256_file(end) if end else None,
                            _FAL_MODEL_HERO if k in _hero else _FAL_MODEL)
                     suffix = "_" + hashlib.sha256(repr(key).encode()).hexdigest()[:16]

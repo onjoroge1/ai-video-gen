@@ -1,5 +1,6 @@
 """Nature Short decisions shared by generated and pre-rendered shots."""
 import re
+import math
 
 from PIL import Image, ImageDraw
 
@@ -42,9 +43,38 @@ def end_frame(rows, scene):
 
 def direction(scene):
     action = scene.get("motion_prompt") or scene.get("narration", "")
-    return ("Wildlife action. Show the complete behavior in one continuous take. "
-            "Preserve anatomy and object count. Show contact and hold the result. "
-            f"{action} {scene.get('image_prompt', '')}")[:900]
+    return (f"Wildlife action. Real-time documentary, no slow motion or drifting zoom. "
+            f"{action} "
+            f"Observed movement: {scene.get('behavior_note') or 'natural acceleration and recovery'}. "
+            f"Start: {scene.get('state_in') or 'match reference'}. "
+            f"End: {scene.get('state_out') or 'visible result'}. "
+            "One continuous take. Preserve anatomy and object identity. Show contact, "
+            "weight transfer and habitat response. "
+            f"{scene.get('image_prompt', '')}")[:900]
+
+
+def realtime_start(shot, source, duration):
+    start, stop = shot.get("window", (0, source))
+    if not (all(math.isfinite(v) for v in (start, stop, source, duration))
+            and 0 <= start < stop <= source + 1e-6 and duration > 0):
+        raise ValueError("Invalid wildlife source window")
+    if duration > stop - start + 1e-6:
+        raise ValueError("Insufficient real-time footage. Trim narration or supply another shot.")
+    return start
+
+
+def check_transitions(scenes):
+    """Legacy drafts without state notes are allowed. Reviewed plans require every state."""
+    if not any("state_in" in s or "state_out" in s for s in scenes):
+        return
+    previous = None
+    for i, scene in enumerate(scenes, 1):
+        for field in ("state_in", "state_out"):
+            if not isinstance(scene.get(field), str) or not scene[field].strip():
+                raise ValueError(f"Scene {i} needs {field}")
+        if previous and previous != scene["state_in"] and scene.get("transition") not in ("replay", "time_jump"):
+            raise ValueError(f"State mismatch before scene {i}")
+        previous = scene["state_out"]
 
 
 def caption_y(scene):
@@ -98,7 +128,7 @@ def badge(text, width, height, font, path):
 
 
 def shot_options(scene):
-    opts = {"caption_lane": scene.get("caption_lane"), "motion_required": required(scene)}
+    opts = {"realtime_version": 1, "caption_lane": scene.get("caption_lane"), "motion_required": required(scene)}
     for field in ("window", "crop", "label"):
         if scene.get("wildlife_" + field) is not None:
             opts[field] = scene["wildlife_" + field]
