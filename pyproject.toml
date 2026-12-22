@@ -71,6 +71,8 @@ py-modules = [
     "media_binaries",
     "music_assets",
     "nature_channel",
+    "wildlife_short",
+    "wildlife_review",
     "nature_retention_storyboard",
     "nature_render_quality",
     "nature_short_presentation",
