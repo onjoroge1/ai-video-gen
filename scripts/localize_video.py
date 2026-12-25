@@ -418,7 +418,7 @@ def main(argv=None) -> int:
     parser.add_argument("video_id")
     parser.add_argument("--job", required=True)
     parser.add_argument("--langs", default=DEFAULT_LANGS)
-    parser.add_argument("--channel", default="world", choices=["world", "history"])
+    parser.add_argument("--channel", default="world", choices=["world", "history", "nature"])
     parser.add_argument("--no-captions", action="store_true")
     parser.add_argument("--if-changed", action="store_true",
                         help="do nothing unless the live title/description differ from the last "

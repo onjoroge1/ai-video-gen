@@ -13,5 +13,5 @@ NAMES = {"ar": "Arabic", "bn": "Bengali", "de-DE": "German", "es-US": "Spanish (
          "pa": "Punjabi (Gurmukhi script)", "pl": "Polish", "pt-BR": "Portuguese (Brazilian)",
          "ru": "Russian", "ta": "Tamil", "te": "Telugu", "uk": "Ukrainian"}
 lv.LANG_NAMES.update(NAMES)
-sys.exit(lv.main([sys.argv[1], "--job", sys.argv[2], "--channel", "fieldguide",
+sys.exit(lv.main([sys.argv[1], "--job", sys.argv[2], "--channel", "nature",
                   "--langs", ",".join(NAMES), "--no-captions", "--if-changed"]))

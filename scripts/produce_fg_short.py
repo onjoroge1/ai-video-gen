@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """One Wild Field Guide Short, end to end, with the house rules enforced (operator 2026-11-21).
 
-    /opt/homebrew/bin/python3 scripts/produce_fg_short.py <job_dir> [stage ...] [options]
+    python3 scripts/produce_fg_short.py <job_dir> [stage ...] [options]
 
 Stages (default: all, in order; each stops the run on a blocking failure):
   script   story rules on spec.json (deterministic checks + one Claude read, cached by script hash)
   build    make_native_short.py -> builder gate -> loudness.py (-14 LUFS) -> Claude reads frame 1
   meta     meta.json (title / description / tags): drafted by Claude if missing, always validated
-  upload   Field Guide, private + scheduled in the next free house slot (weekdays 3 PM ET,
+  upload   refused without a passing A-grade review of this exact short.mp4 (WILDLIFE_SHORTS.md);
+           Field Guide, private + scheduled in the next free house slot (weekdays 3 PM ET,
            weekends 9 AM and 3 PM ET), cover, synthetic flag,
            then the 20 Studio auto-translate languages (title + description)
 
@@ -15,8 +16,10 @@ Options:
   --at 2026-11-23T20:00:00Z   slot to use (default: next free house slot, see SLOTS_ET)
   --replace VIDEO_ID          take that upload's slot; after the new upload succeeds the old one is
                               set private with no schedule (kept, not deleted)
+  --review FILE               the completed review of short.mp4 (default: <job_dir>/review.json)
   --accept-draft              allow upload with Claude-drafted metadata nobody has approved
   --override RULE:reason      pass a blocking rule anyway; the reason is written to the report
+                              (never the wfg-review rule: the uploader enforces it too)
   --dry-run                   do everything except upload / YouTube changes
 
 Rules come from the Field Guide reads (jobs/yt/fg_shorts_story_read_2026-11-20.md and
@@ -40,6 +43,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import filecmp
 import hashlib
 import json
 import os
@@ -49,12 +53,13 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PY = "/opt/homebrew/bin/python3"
-# The Shorts builder with the 11-18 creative standard lives on the shorts-hook worktree until merged;
-# FG_SHORT_BUILDER overrides, the repo's make_native_short.py is the fallback.
-_HOOK_BUILDER = os.path.expanduser("~/ai-video-gen-wt/shorts-hook/scripts/make_native_short.py")
-BUILDER = os.environ.get("FG_SHORT_BUILDER") or (
-    _HOOK_BUILDER if os.path.isfile(_HOOK_BUILDER) else os.path.join(ROOT, "scripts/make_native_short.py"))
+PY = sys.executable            # the interpreter this was started with, on any machine
+CHANNEL = "nature"            # Wild Field Guide's key in scripts/youtube_channels.py
+REVIEW_RULE = "wfg-review"
+STAGES = ["script", "build", "meta", "upload"]
+# The builder is this repo's make_native_short.py; FG_SHORT_BUILDER (shell or .env) overrides it. Until
+# 2026-12 the builder came from this worktree, whose 11-18 creative standard was never pushed.
+OLD_BUILDER_DIR = os.path.expanduser("~/ai-video-gen-wt/shorts-hook/scripts")
 LOUDNESS = os.path.join(ROOT, "scripts/fg_loudness.py")
 LOCALIZE = os.path.join(ROOT, "scripts/fg_localize_short.py")
 LOG = os.path.join(ROOT, "jobs/yt/fg_production_log.json")
@@ -163,6 +168,41 @@ def research_of(job: str) -> str:
                        "avoid": data.get("exaggerations_to_avoid", [])}, ensure_ascii=False)
 
 
+def builder_path() -> str:
+    return os.environ.get("FG_SHORT_BUILDER") or os.path.join(ROOT, "scripts/make_native_short.py")
+
+
+def builder_problem() -> str:
+    """Why the builder to use is ambiguous, "" when it is not. The old worktree's copy may hold edits that
+    this repo lacks, and a build costs money, so a difference stops the run instead of picking one."""
+    if os.environ.get("FG_SHORT_BUILDER"):
+        return ""
+    differ = [name for name in ("make_native_short.py", "shorts_hook.py")
+              if os.path.isfile(os.path.join(OLD_BUILDER_DIR, name))
+              and not filecmp.cmp(os.path.join(OLD_BUILDER_DIR, name), os.path.join(ROOT, "scripts", name), shallow=False)]
+    return (f"{' and '.join(differ)} in {OLD_BUILDER_DIR} differ from this repo's; merge those edits here, or "
+            "set FG_SHORT_BUILDER to the builder to use") if differ else ""
+
+
+def review_problem(job: str, path: str) -> str:
+    """Why short.mp4 has no passing Wild Field Guide review, "" when it has one (the uploader's own check)."""
+    short = os.path.join(job, "short.mp4")
+    if not os.path.isfile(short):
+        return "no short.mp4 to review"
+    if not os.path.isfile(path):
+        return (f"no review at {path}. Start one with: python3 wildlife_review.py template {short} > {path}  "
+                "then complete it (WILDLIFE_SHORTS.md)")
+    sys.path[:0] = [os.path.join(ROOT, "scripts"), ROOT]
+    import wildlife_review
+    from youtube_upload import file_sha256
+    try:
+        with open(path, encoding="utf-8") as handle:
+            wildlife_review.check_master(json.load(handle), file_sha256(short), short)
+    except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
+        return f"{type(exc).__name__}: {exc}"
+    return ""
+
+
 def lines_of(job: str) -> list[str]:
     return [b["text"] for b in json.load(open(os.path.join(job, "spec.json")))["beats"]]
 
@@ -255,9 +295,13 @@ def stage_build(job: str, rep: Report) -> None:
         return
     fresh = os.path.isfile(short) and os.path.getmtime(short) > os.path.getmtime(spec)
     if not fresh:
+        problem = builder_problem()
+        rep.rule("builder", not problem, problem or builder_path(), True)
+        if "builder" in rep.blocked:
+            return
         print("build: make_native_short.py (cached pictures and narration are reused)")
         with open(os.path.join(job, "build.log"), "w") as log:
-            subprocess.run([PY, BUILDER, spec], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+            subprocess.run([PY, builder_path(), spec], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         result = _build_json(job)
         if result.get("gate_pass"):
             subprocess.run([PY, LOUDNESS, job], cwd=ROOT, check=True)
@@ -338,7 +382,7 @@ def _yt():
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
     from googleapiclient.discovery import build
     from youtube_upload import _creds
-    return build("youtube", "v3", credentials=_creds("fieldguide"), cache_discovery=False)
+    return build("youtube", "v3", credentials=_creds(CHANNEL), cache_discovery=False)
 
 
 def scheduled_times(yt) -> set[str]:
@@ -376,6 +420,12 @@ def stage_upload(job: str, rep: Report, args, meta: dict) -> None:
     if meta.get("approved") is False and not args.accept_draft:
         rep.rule("meta-approved", False, "meta.json is a draft; approve it or pass --accept-draft", True)
         return
+    review = os.path.abspath(args.review or os.path.join(job, "review.json"))
+    problem = review_problem(job, review)
+    rep.overrides.pop(REVIEW_RULE, None)
+    rep.rule(REVIEW_RULE, not problem, problem or "A-grade review matches short.mp4", True)
+    if problem:
+        return
     yt = _yt()
     old = None
     if args.replace:
@@ -392,7 +442,7 @@ def stage_upload(job: str, rep: Report, args, meta: dict) -> None:
     open(desc_file, "w").write(meta["description"])
     cmd = [PY, "scripts/youtube_upload.py", "--video", os.path.join(job, "short.mp4"), "--title", meta["title"],
            "--description-file", desc_file, "--tags", ",".join(meta["tags"]), "--publish-at", at,
-           "--channel", "fieldguide"]
+           "--channel", CHANNEL, "--review", review]
     cover = os.path.join(job, "cover.jpg")
     if os.path.isfile(cover):
         cmd += ["--thumbnail", cover]
@@ -429,19 +479,22 @@ def stage_upload(job: str, rep: Report, args, meta: dict) -> None:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("job")
-    p.add_argument("stages", nargs="*", default=["script", "build", "meta", "upload"],
-                   choices=["script", "build", "meta", "upload"])
+    p.add_argument("stages", nargs="*", metavar="stage", help=", ".join(STAGES))
     p.add_argument("--at")
     p.add_argument("--replace")
+    p.add_argument("--review")
     p.add_argument("--accept-draft", action="store_true")
     p.add_argument("--override", action="append", default=[], help="RULE:reason")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
+    # Checked here because argparse, given choices, rejects the empty list that means "all stages".
+    if set(args.stages) - set(STAGES):
+        p.error(f"unknown stage {sorted(set(args.stages) - set(STAGES))}; choose from {STAGES}")
     load_env()
     job = os.path.abspath(args.job)
     rep = Report(job, dict(o.split(":", 1) for o in args.override))
     meta = {}
-    for stage in args.stages:
+    for stage in args.stages or STAGES:
         print(f"== {stage}")
         if stage == "script":
             stage_script(job, rep)

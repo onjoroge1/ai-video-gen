@@ -65,3 +65,19 @@ For historical Studio data, save observed seconds and absolute percentages as JS
     {"video_id":"abcdefghijk","duration":23,"window":"Studio lifetime through YYYY-MM-DD","views":500,"stayed_pct":65,"avg_pct":105,"points":[[3,120],[19,98],[21,88]]}
 
 Only the latest such sample per video is retained in wfg_studio_samples. It appears separately in the next template. Use the same --ledger across commands. Test with `python -m unittest discover -s tests -p test_wfg_learning.py`. Tests simulate API responses without network access.
+
+## One-command production
+
+`scripts/produce_fg_short.py <job_dir>` builds a painted, narrated Short from `spec.json` with `scripts/make_native_short.py` and uploads it through the same nature channel and review as every other Wild Field Guide video. It does not drive the action-clip renderer above.
+
+1. Run `python3 scripts/produce_fg_short.py <job_dir>`. It checks the script, builds, levels the sound and checks the metadata, then stops at the wfg-review rule.
+2. Run `python3 wildlife_review.py template <job_dir>/short.mp4 > <job_dir>/review.json` and complete it as described under A-only release.
+3. Run `python3 scripts/produce_fg_short.py <job_dir> upload --dry-run`, then again without `--dry-run`. With `--at` the dry run asks YouTube for nothing, though the token must be set. Without it, the command reads the channel's schedule to find the next free slot.
+
+`--override` cannot pass the review. The builder keeps the last picture drifting under the end card, because the frame inspection holds any freeze.
+
+The upload, the slot search and the translations all read `YOUTUBE_OAUTH_REFRESH_TOKEN_WFG`, and the upload also needs `YOUTUBE_CHANNEL_ID_WFG`. Earlier local copies used a channel key named `fieldguide`. Move its token to these names in `.env`.
+
+If `~/ai-video-gen-wt/shorts-hook/scripts` holds a builder that differs from this repository's, the build stops before spending. Merge those edits here, or set `FG_SHORT_BUILDER` to the builder to use.
+
+The two flows keep their own numbers. Painted Shorts must run 20 to 45 seconds at -14 LUFS. The nature renderer masters at -16 LUFS, and the review accepts any Short up to 181 seconds.

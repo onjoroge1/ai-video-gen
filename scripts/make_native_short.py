@@ -217,12 +217,6 @@ def build(spec_path: str) -> dict:
     with tempfile.TemporaryDirectory(prefix="native_short_") as tmp:
         narration = os.path.join(tmp, "narration.mp3")
         _concat_audio(lines, BEAT_GAP_SEC, narration)
-        base = os.path.join(tmp, "base.mp4")
-        (sh.render_drawn if all("path" in x for x in shots) else mts._reframe_video)(shots, base, tmp)
-        for shot in shots:
-            if shot.get("motion"):
-                shot["motion_clip"] = sh.animate_picture(shot["image"], shot["motion"])
-        base = sh.overlay_moving(base, shots, os.path.join(tmp, "base_moving.mp4"))
         cta_mp3, cta_sec = "", 0.0
         if (spec.get("cta") or "").strip():
             cta_mp3 = mts._spoken_cta(spec["cta"].strip(), os.path.join(tmp, "cta.mp3"), voice=voice)
@@ -234,6 +228,17 @@ def build(spec_path: str) -> dict:
         if card_lines and not cta_sec:
             hold = float(spec.get("end_card_hold", 1.5))
             timeline = {"cta_start": until, "total": round(until + hold, 3), "end_card_at": until}
+        # The last picture keeps drifting under the end card and the spoken call to action. It used to
+        # freeze there, and the Wild Field Guide upload check (wildlife_inspection) holds any freeze.
+        screen = shots
+        if timeline["total"] > until:
+            screen = sh.frame_drawn(shots[:-1] + [dict(shots[-1], end=timeline["total"])])
+        base = os.path.join(tmp, "base.mp4")
+        (sh.render_drawn if all("path" in x for x in screen) else mts._reframe_video)(screen, base, tmp)
+        for shot in screen:
+            if shot.get("motion"):
+                shot["motion_clip"] = sh.animate_picture(shot["image"], shot["motion"])
+        base = sh.overlay_moving(base, screen, os.path.join(tmp, "base_moving.mp4"))
         voice_track = os.path.join(tmp, "voice.m4a")
         mts._audio(narration, until, voice_track, cta_mp3)
         if v2:
@@ -242,13 +247,6 @@ def build(spec_path: str) -> dict:
                            hits=hits, risers_to=[turn_at] if turn_at else [])["path"]
         else:
             audio = voice_track
-        if timeline["total"] > until:
-            held = os.path.join(tmp, "base_held.mp4")
-            mts._run([mts._ffmpeg_bin(), "-v", "error", "-y", "-i", base, "-vf",
-                      f"tpad=stop_mode=clone:stop_duration={timeline['total'] - until + 0.1:.3f}",
-                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", held])
-            base = held
-
         overlays = []
         head_png = os.path.join(tmp, "headline.png")
         headline = spec.get("headline") or ""
