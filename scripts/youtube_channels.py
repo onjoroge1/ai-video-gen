@@ -6,7 +6,12 @@ and every upload checks the bound channel against this table before sending a by
 """
 from __future__ import annotations
 
+import os
+import re
+
 CHANNELS = {
+    "nature": {"id": os.environ.get("YOUTUBE_CHANNEL_ID_WFG", ""), "title": "Wild Field Guide",
+               "token_env": "YOUTUBE_OAUTH_REFRESH_TOKEN_WFG"},
     "world": {"id": "UCnDdL_at-7BV9kBQnJ3GMtA", "title": "Bolt explains the world",
               "token_env": "YOUTUBE_OAUTH_REFRESH_TOKEN"},
     # Renamed from Bolt Explains Cancer on 2026-10-10 (2 videos, 18 views, no audience to lose).
@@ -25,6 +30,13 @@ def check_bound(channel: str, bound_id: str, bound_title: str = "") -> str | Non
         return (f"token is bound to {BLOCKED[bound_id]} ({bound_id}), the operator's personal channel; "
                 "pipeline uploads never go there")
     want = CHANNELS[channel]
+    if channel == "nature":
+        expected = os.environ.get("YOUTUBE_CHANNEL_ID_WFG", "")
+        if (not re.fullmatch(r"UC[\w-]{22}", expected, flags=re.ASCII)
+                or expected in {CHANNELS[k]["id"] for k in ("world", "history")}
+                or bound_id != expected or bound_title != want["title"]):
+            return "Channel is not Wild Field Guide. Verify YOUTUBE_CHANNEL_ID_WFG and WFG token."
+        return None
     if bound_id != want["id"]:
         return (f"token is bound to {bound_title!r} ({bound_id}), not {want['title']} ({want['id']}); "
                 f"re-run scripts/youtube_oauth_setup.py --channel {channel} --write --no-browser in ONE "

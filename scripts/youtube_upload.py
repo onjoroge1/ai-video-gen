@@ -147,11 +147,12 @@ def main() -> int:
     ap.add_argument("--tags", default="", help="comma-separated")
     ap.add_argument("--short", action="store_true", help="append #Shorts to the title")
     ap.add_argument("--publish-at", default="", help="RFC3339 UTC; sets privacy private + schedule")
-    ap.add_argument("--channel", default="world", choices=["world", "history"],
+    ap.add_argument("--channel", default="world", choices=["world", "history", "nature"],
                     help="which channel's token to use; the bound channel must match")
     ap.add_argument("--allow-duplicate", default="", metavar="REASON",
                     help="upload even if this file or title is already on the channel; the reason "
                          "is recorded in jobs/yt/upload_ledger.json (e.g. a deliberate hook test)")
+    ap.add_argument("--review", help="completed Wild Field Guide review JSON")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
@@ -190,6 +191,19 @@ def main() -> int:
     tags = cleaned
     body = request_body(title, description, tags, args.publish_at)
     sha = file_sha256(args.video)
+    review_record = {}
+    if args.channel == "nature":
+        sys.path.insert(0, ROOT)
+        import wildlife_review
+        if not args.review:
+            sys.exit("HOLD: Wild Field Guide requires --review for the exact MP4")
+        try:
+            with open(args.review, encoding="utf-8") as handle:
+                review = json.load(handle)
+            review_record = wildlife_review.check_master(review, sha, args.video)
+        except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
+            sys.exit(f"HOLD: {exc}")
+        print(f"Wild Field Guide: {review_record['grade']} ({review_record['score']}/100)")
     if args.dry_run:
         for reason in duplicate_reasons(sha, title, "", load_ledger(), []):
             print(f"DUPLICATE (ledger): {reason}")
@@ -224,7 +238,7 @@ def main() -> int:
             print(f"  upload {int(status.progress() * 100)}%")
     video_id = response["id"]
     print(f"uploaded (private): https://studio.youtube.com/video/{video_id}/edit")
-    record_upload({"video_id": video_id, "title": title, "channel": args.channel, "channel_id": bound,
+    record_upload({**review_record, "video_id": video_id, "title": title, "channel": args.channel, "channel_id": bound,
                    "sha256": sha, "file": os.path.relpath(os.path.abspath(args.video), ROOT),
                    "uploaded_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                    **({"allowed_duplicate": args.allow_duplicate.strip(), "duplicates": reasons}
