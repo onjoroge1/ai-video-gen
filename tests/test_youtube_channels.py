@@ -8,9 +8,12 @@ import youtube_channels as yc  # noqa: E402
 POLITICS = "UClUGfSF39lhWu2M7eDvxObg"
 
 
-def test_each_channel_accepts_only_its_own_token():
+def test_each_channel_accepts_only_its_own_token(monkeypatch):
+    channel_id = "UC" + "x"*22
+    monkeypatch.setenv("YOUTUBE_CHANNEL_ID_WFG", channel_id)
+    monkeypatch.setitem(yc.CHANNELS["nature"], "id", channel_id)
     for name, spec in yc.CHANNELS.items():
-        assert yc.check_bound(name, spec["id"]) is None
+        assert yc.check_bound(name, spec["id"], spec["title"]) is None
         others = [s["id"] for n, s in yc.CHANNELS.items() if n != name]
         for other in others:
             assert "not " + spec["title"] in yc.check_bound(name, other, "x")
