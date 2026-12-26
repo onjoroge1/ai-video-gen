@@ -76,6 +76,8 @@ Only the latest such sample per video is retained in wfg_studio_samples. It appe
 
 `--override` cannot pass the review. The builder keeps the last picture drifting under the end card, because the frame inspection holds any freeze.
 
+Painted pictures drift too slowly for the normal frame scan, which read 4 of 20 test pictures as frozen. The builder therefore writes the seconds that show drifting pictures to `package.json` as `drifting_stills`, and the review template copies them. Inside those seconds the inspection looks at a finer scale, so a slow drift passes and a frozen or stuttering picture is still held. Everything outside them, including every generated clip and every action-clip video, keeps the normal scan. Do not add spans by hand for footage.
+
 The upload, the slot search and the translations all read `YOUTUBE_OAUTH_REFRESH_TOKEN_WFG`, and the upload also needs `YOUTUBE_CHANNEL_ID_WFG`. Earlier local copies used a channel key named `fieldguide`. Move its token to these names in `.env`.
 
 If `~/ai-video-gen-wt/shorts-hook/scripts` holds a builder that differs from this repository's, the build stops before spending. Merge those edits here, or set `FG_SHORT_BUILDER` to the builder to use.

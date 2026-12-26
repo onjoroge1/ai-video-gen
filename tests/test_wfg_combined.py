@@ -180,3 +180,72 @@ def test_the_end_card_does_not_freeze(tmp_path, monkeypatch):
     report = inspect(package["short"])
     assert report["duration"] == pytest.approx(package["duration"], abs=0.1)
     assert [f for f in report["flags"] if f["kind"] in ("freeze", "low_cadence")] == []
+
+
+# ---- slowly drifting pictures pass the freeze check; real freezes do not (operator, 2026-12-26)
+
+SMOOTH = os.path.join(ROOT, "simulations", "rain_every_world", "images", "_nofigure", "02_mars.png")
+
+
+@pytest.fixture(scope="module")
+def still_videos(tmp_path_factory):
+    """One real generated picture the normal scan reads as frozen: drifting, held still, and stuttering."""
+    folder = tmp_path_factory.mktemp("stills")
+    shot = {"start": 0.0, "end": 2.0, "image": SMOOTH}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(mns.sh, "subject_box", lambda path: (256, 384, 768, 1152))
+        for name, speed in (("drift", mns.sh.DRIFT_SPEED), ("freeze", 0)):
+            patch.setattr(mns.sh, "DRIFT_SPEED", speed)
+            mns.sh.render_drawn(mns.sh.frame_drawn([shot]), str(folder / f"{name}.mp4"), str(folder))
+    subprocess.run([ffmpeg(), "-v", "error", "-i", str(folder / "drift.mp4"), "-vf", "fps=10,fps=30",
+                    str(folder / "stutter.mp4")], check=True)
+    return folder
+
+
+def _kinds(path, stills=()):
+    return {flag["kind"] for flag in inspect(path, stills)["flags"]}
+
+
+def test_a_slow_drift_passes_only_where_the_review_declares_it(still_videos):
+    video = still_videos / "drift.mp4"
+    assert "freeze" in _kinds(video)
+    assert _kinds(video, [[0, 2.0]]) == set()
+    late = [f for f in inspect(video, [[0, 0.8]])["flags"] if f["kind"] == "freeze"]
+    assert late and all(f["start"] >= 0.75 for f in late)
+
+
+@pytest.mark.parametrize("name,kind", [("freeze", "freeze"), ("stutter", "low_cadence")])
+def test_a_frozen_or_stuttering_picture_is_held_even_when_declared(still_videos, name, kind):
+    assert kind in _kinds(still_videos / f"{name}.mp4", [[0, 2.0]])
+
+
+@pytest.mark.parametrize("bad", [[[1, 0]], [[0]], [["0", 1]], [[0, float("nan")]], [[-1, 2]]])
+def test_a_malformed_drift_span_is_refused(still_videos, bad):
+    with pytest.raises(ValueError, match="drifting_stills"):
+        inspect(still_videos / "drift.mp4", bad)
+
+
+def test_the_builder_declares_drawn_pictures_and_never_a_moving_clip():
+    shots = [{"start": 0.0, "end": 3.1, "motion": "turns"}, {"start": 3.1, "end": 5.0}, {"start": 5.0, "end": 7.25},
+             {"start": 7.25, "end": 9.0, "motion": "swims"}, {"start": 9.0, "end": 12.5}]
+    assert mns.drifting_stills(shots) == [[3.1, 7.25], [9.0, 12.5]]
+
+
+@pytest.mark.parametrize("name,held", [("drift", False), ("freeze", True)])
+def test_a_built_shorts_spans_reach_the_upload_check_through_the_review_template(
+        still_videos, tmp_path, monkeypatch, name, held):
+    monkeypatch.setattr(p, "_yt", lambda: None)
+    (tmp_path / "short.mp4").write_bytes((still_videos / f"{name}.mp4").read_bytes())
+    (tmp_path / "package.json").write_text(json.dumps(
+        {"short": str(tmp_path / "short.mp4"), "drifting_stills": [[0.0, 2.0]]}))
+    blank = json.loads(subprocess.check_output(
+        [sys.executable, os.path.join(ROOT, "wildlife_review.py"), "template", str(tmp_path / "short.mp4")]))
+    assert blank["drifting_stills"] == [[0.0, 2.0]]
+    filled = dict(record(), sha256=blank["sha256"], drifting_stills=blank["drifting_stills"])
+    filled["scenes"][1]["start"] = 1
+    (tmp_path / "review.json").write_text(json.dumps(filled))
+    rep = p.Report(str(tmp_path), {})
+    p.stage_upload(str(tmp_path), rep, _args(), META)
+    assert rep.blocked == ([p.REVIEW_RULE] if held else [])
+    if held:
+        assert "freeze" in rep.data["rules"][p.REVIEW_RULE]["why"]

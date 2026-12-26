@@ -144,6 +144,20 @@ def hold_opening(shots: list[dict], sec: float, min_shot: float = 0.4) -> list[d
     return out
 
 
+def drifting_stills(shots: list[dict]) -> list[list[float]]:
+    """[start, end] of every stretch that shows drawn pictures under the slow drift, not a generated clip.
+    The upload check reads these stretches at a finer scale, where a drift shows and a freeze does not."""
+    out: list[list[float]] = []
+    for shot in shots:
+        if shot.get("motion"):
+            continue
+        if out and abs(out[-1][1] - shot["start"]) < 0.001:
+            out[-1][1] = round(shot["end"], 3)
+        else:
+            out.append([round(shot["start"], 3), round(shot["end"], 3)])
+    return out
+
+
 def build(spec_path: str) -> dict:
     from dotenv import load_dotenv
     load_dotenv(os.path.join(os.path.expanduser("~/ai-video-gen-local"), ".env"))
@@ -302,7 +316,7 @@ def build(spec_path: str) -> dict:
                "tags": spec.get("tags") or [], "duration": timeline["total"], "narration_sec": until,
                "lines": len(beats), "pictures": len(pictures), "shots": len(shots),
                "longest_hold": round(max(s["end"] - s["start"] for s in shots), 2),
-               "end_card_at": timeline["end_card_at"], "film_id": film, "music": os.path.basename(music),
+               "end_card_at": timeline["end_card_at"], "drifting_stills": drifting_stills(screen), "film_id": film, "music": os.path.basename(music),
                "loudness": level, "caption_alignment": round(min(matched), 3),
                "package": package,
                "gate": {k: [v, ok] for k, (v, ok) in checks.items()}, "gate_pass": sh.gate_passed(checks)}

@@ -153,6 +153,11 @@ def main():
             result = check_master(json.loads(args.review.read_text()), sha, args.file)
         else:
             result = template(sha)
+            package = args.file.with_name("package.json")
+            if package.is_file():
+                built = json.loads(package.read_text(encoding="utf-8"))
+                if Path(built.get("short", "")).name == args.file.name and built.get("drifting_stills"):
+                    result["drifting_stills"] = built["drifting_stills"]
             from wildlife_analytics import read_snapshots
             samples = sorted(args.ledger.with_name("wfg_studio_samples").glob("*.json"),
                              key=lambda f: f.stat().st_mtime)
