@@ -65,3 +65,36 @@ For historical Studio data, save observed seconds and absolute percentages as JS
     {"video_id":"abcdefghijk","duration":23,"window":"Studio lifetime through YYYY-MM-DD","views":500,"stayed_pct":65,"avg_pct":105,"points":[[3,120],[19,98],[21,88]]}
 
 Only the latest such sample per video is retained in wfg_studio_samples. It appears separately in the next template. Use the same --ledger across commands. Test with `python -m unittest discover -s tests -p test_wfg_learning.py`. Tests simulate API responses without network access.
+
+
+## Footage first • local source review
+
+Optional CLI stage in the wildlife workflow. No publishing or generation calls.
+Use `python wildlife_sources.py --search "pistol shrimp goby"` with YOUTUBE_API_KEY
+for YouTube CC search metadata. Results are unverified leads. Verify the visual
+license, creator, commercial edit rights and provenance. Obtain an authorized
+local master separately. Keep unused leads outside assets.
+
+Example sources.json (replace example fields, record the actual digest, then mark
+both checks true only after review):
+
+    {"assets":{"pair":{"file":"pair.mp4","kind":"video","title":"Pair",
+      "creator":"Photographer","url":"https://example.org/pair",
+      "license":"CC BY","terms":"https://creativecommons.org/licenses/by/4.0/",
+      "evidence":"https://example.org/pair","changes":"Excerpt, muted, reframed",
+      "reviewed":false,"commercial_edit_ok":false,"sha256":"replace",
+      "shots":[{"window":[3,6],"duration":3,"observed":"Shrimp carries sand"}]}}}
+
+* Use trusted local media under the manifest directory. Photos use kind photo
+  without shots. A photo may illustrate anatomy but cannot satisfy a motion shot.
+* Run `python wildlife_review.py plan review.json --sources sources.json` before
+  spending. Include the same --sources option when running the check command.
+  These checks validate the supplied record, not the truth of a rights claim.
+* Run `python wildlife_sources.py --manifest sources.json --out cut01` in a
+  fresh folder. Each video window produces a silent 1× clip, SHA-256 and
+  twelve-frame contact sheet. Inspect the entire clip at native speed.
+  shots.json references the trimmed clips starting at zero and preserves original
+  timecodes as source_window. Use the files as the nature renderer's local
+  motion inputs. Keep credits.txt with the episode and include attribution in
+  published descriptions. Photo-only projects produce credits and an empty shot list.
+* Run `python -m unittest test_wildlife_sources` with FFmpeg and ffprobe installed.
