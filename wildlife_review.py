@@ -126,7 +126,13 @@ def main():
     ap.add_argument("file", type=Path, help="MP4 for template/check, review for plan, Studio JSON for learn")
     ap.add_argument("--review", type=Path)
     ap.add_argument("--ledger", type=Path, default=Path(__file__).parent / "jobs/yt/upload_ledger.json")
+    ap.add_argument("--sources", type=Path, help="Optional local rights manifest for plan/check")
     args = ap.parse_args()
+    if args.sources:
+        if args.action not in ("plan", "check"):
+            ap.error("--sources applies to plan and check")
+        from wildlife_sources import prepare
+        prepare(json.loads(args.sources.read_text(encoding="utf-8")), args.sources.resolve().parent)
     journal = args.ledger.with_name("wfg_lessons.jsonl")
     if args.action == "learn":
         observation = json.loads(args.file.read_text())
@@ -176,3 +182,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
