@@ -98,3 +98,13 @@ both checks true only after review):
   motion inputs. Keep credits.txt with the episode and include attribution in
   published descriptions. Photo-only projects produce credits and an empty shot list.
 * Run `python -m unittest test_wildlife_sources` with FFmpeg and ffprobe installed.
+
+## Wild Field Guide upload baseline · 29 December 2026
+
+Use the humpback bubble net Short (K15S1pwC3Wc) as the first three-language example.
+
+1. Keep the shared tags Wild Field Guide, animal behavior and wildlife facts. Add the species, behavior and natural search phrases for this specific episode. Remove unrelated tags from older channels. Check the final list even for API uploads.
+2. Set English for the original audio and the title and description. Supply a timed English subtitle file from the final narration.
+3. For every new Short, add Spanish and Portuguese (Brazil) titles, descriptions and timed subtitle files on the same video. Translate the hook naturally. Preserve credit links, license terms, uncertainty and distinctions between real footage and illustration.
+4. Check timing against the final edit, particularly the reveal. Preview for overlap with on-screen English. Retain a clean master for future localization. Review alternate audio separately before enabling it.
+5. Verify both language rows show published subtitles and metadata. Record missing tracks. Studio upload defaults cover shared tags and source languages. Each episode still needs its own translations and specific tags. Keep private review copies private until release is separately approved.
